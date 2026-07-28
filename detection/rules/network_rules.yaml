@@ -1,0 +1,23 @@
+# Network detection rules
+# Source events come from collectors/network_collector.py
+
+- id: port_scan_detected
+  title: "Possible port scan from a single source"
+  mitre_technique: "T1046"
+  type: threshold_unique
+  match:
+    source: network
+    event_type: tcp_syn
+  group_by: "details.src_ip"
+  unique_field: "details.dst_port"
+  threshold_count: 10
+  window_seconds: 10
+  config_threshold_key: port_scan_unique_ports
+  config_window_key: port_scan_window_seconds
+  severity: high
+  description: >
+    One source IP attempted TCP connections to many unique destination
+    ports in a short window - the classic signature of network
+    reconnaissance / port scanning (e.g. nmap -sS). This is the rule you
+    will trigger deliberately during Day 2 testing by scanning your own
+    host from your Kali VM.

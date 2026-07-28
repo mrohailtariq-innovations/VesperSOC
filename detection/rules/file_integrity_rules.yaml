@@ -1,0 +1,26 @@
+# File integrity detection rules
+# Source events come from collectors/file_integrity_collector.py
+
+- id: watched_file_hash_changed
+  title: "Watched file content changed unexpectedly"
+  mitre_technique: "T1565"
+  type: simple
+  match:
+    source: file_integrity
+    event_type: file_hash_changed
+  severity: high
+  description: >
+    The SHA-256 hash of a monitored file changed. If you didn't make this
+    edit yourself, treat it as a possible tampering / unauthorized
+    modification event.
+
+- id: watched_file_deleted
+  title: "Watched file deleted"
+  mitre_technique: "T1070.004"
+  type: simple
+  match:
+    source: file_integrity
+    event_type: file_deleted
+  severity: medium
+  description: >
+    A file under file-integrity monitoring was deleted.

@@ -1,0 +1,53 @@
+# Persistence-technique detection rules
+# Source events come from collectors/process_registry_collector.py and event_log_collector.py
+
+- id: registry_autorun_added
+  title: "New autorun registry entry created"
+  mitre_technique: "T1547.001"
+  type: simple
+  match:
+    source: registry
+    event_type: registry_value_added
+  severity: high
+  description: >
+    A new value was added to a Run/RunOnce autorun registry key. This is
+    one of the most common Windows persistence techniques - confirm the
+    new entry is something you installed intentionally.
+
+- id: registry_autorun_modified
+  title: "Autorun registry entry modified"
+  mitre_technique: "T1547.001"
+  type: simple
+  match:
+    source: registry
+    event_type: registry_value_modified
+  severity: medium
+  description: >
+    An existing autorun registry value changed. Could be legitimate
+    software updating its own path, or an attacker hijacking an existing
+    entry to point at a malicious binary.
+
+- id: new_service_installed
+  title: "New Windows service installed"
+  mitre_technique: "T1543.003"
+  type: simple
+  match:
+    source: event_log
+    event_type: service_installed
+  severity: medium
+  description: >
+    A new service was installed (Event ID 7045, System log). Services that
+    auto-start with the system are a common persistence and
+    privilege-escalation mechanism.
+
+- id: user_added_to_admin_group
+  title: "User added to a local administrators group"
+  mitre_technique: "T1098"
+  type: simple
+  match:
+    source: event_log
+    event_type: user_added_to_admin_group
+  severity: high
+  description: >
+    An account was added to a privileged local group (Event ID 4732).
+    Confirm this was an intentional administrative action.

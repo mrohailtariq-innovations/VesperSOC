@@ -1,0 +1,33 @@
+# Authentication detection rules
+# Source events come from collectors/event_log_collector.py (Windows Security log)
+
+- id: brute_force_logon
+  title: "Possible brute-force logon attempts"
+  mitre_technique: "T1110"
+  type: threshold
+  match:
+    source: event_log
+    event_type: logon_failed
+  group_by: "details.string_inserts.0"
+  threshold_count: 5
+  window_seconds: 60
+  config_threshold_key: failed_logon_count
+  config_window_key: failed_logon_window_seconds
+  severity: high
+  description: >
+    5 or more failed logon attempts for the same account within a short
+    window - the classic signature of password guessing or brute-forcing.
+
+- id: audit_log_cleared
+  title: "Security audit log was cleared"
+  mitre_technique: "T1070.001"
+  type: simple
+  match:
+    source: event_log
+    event_type: audit_log_cleared
+  severity: critical
+  description: >
+    The Windows Security event log was cleared. Legitimate admin maintenance
+    does this occasionally, but it is also a textbook anti-forensics step
+    attackers take right after achieving their objective - investigate
+    immediately and correlate with other activity around the same time.

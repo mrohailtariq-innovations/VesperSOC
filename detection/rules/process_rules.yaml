@@ -1,0 +1,19 @@
+# Process behavior detection rules
+# Source events come from collectors/process_registry_collector.py
+
+- id: powershell_encoded_command
+  title: "PowerShell launched with an encoded/obfuscated command"
+  mitre_technique: "T1059.001"
+  type: simple
+  match:
+    source: process
+    event_type: process_started
+  match_contains:
+    details.name: ["powershell.exe", "pwsh.exe"]
+    details.cmdline: ["-enc", "-encodedcommand", " -e "]
+  severity: high
+  description: >
+    PowerShell was launched with an encoded command flag. This is
+    extremely common in real intrusions to obscure the actual command
+    being run (typically a Base64-encoded payload) and is one of the
+    highest-value single-event detections in Windows endpoint monitoring.

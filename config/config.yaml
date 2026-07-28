@@ -1,0 +1,64 @@
+# SOC Tool configuration
+# Every collector can be independently switched off if you need to lower
+# resource usage on an 8GB host, or to isolate a module while testing it.
+
+general:
+  db_path: "data/soc.db"
+  log_file: "data/soc_tool.log"
+  log_level: "INFO"          # DEBUG, INFO, WARNING, ERROR
+  event_bus_max_size: 5000   # bounded queue: oldest events are dropped if this fills up
+
+collectors:
+  event_log:
+    enabled: true
+    logs: ["Security", "System"]   # Windows Event Log channels to read
+    poll_interval_seconds: 5
+
+  network:
+    enabled: true
+    interface: null            # null = scapy auto-selects default interface
+    bpf_filter: "tcp"          # Berkeley Packet Filter; "tcp" keeps volume manageable
+    # advanced: set to "tcp[13] & 2 != 0" to capture ONLY SYN packets (connection attempts)
+
+  process_registry:
+    enabled: true
+    poll_interval_seconds: 8
+    watch_registry_keys:
+      - hive: "HKCU"
+        path: "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+      - hive: "HKLM"
+        path: "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+      - hive: "HKLM"
+        path: "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"
+
+  file_integrity:
+    enabled: true
+    poll_interval_seconds: 3
+    watched_paths:
+      - "data/fim_test_folder"   # point this at real folders once you've validated it works
+    hash_algorithm: "sha256"
+
+detection:
+  rules_dir: "detection/rules"
+  thresholds:
+    failed_logon_count: 5        # N failed logons...
+    failed_logon_window_seconds: 60   # ...within this many seconds -> brute force alert
+    port_scan_unique_ports: 10   # N unique destination ports...
+    port_scan_window_seconds: 10 # ...within this many seconds from one source IP -> scan alert
+  alert_cooldown_seconds: 120    # suppress duplicate alerts (same rule+group_key) within this window
+
+anomaly_engine:
+  enabled: true
+  window_seconds: 30             # size of each feature-vector time bucket
+  min_baseline_windows: 30       # ~15 minutes of data before scoring starts (avoids false positives on cold start)
+  retrain_every_windows: 20      # periodically refit as more real baseline data accumulates
+  contamination: 0.05            # expected proportion of anomalous windows (IsolationForest parameter)
+
+alerting:
+  desktop_notifications: true
+  notify_min_severity: "high"    # only pop a toast for high/critical, avoid alert fatigue
+
+ui:
+  refresh_interval_seconds: 2
+  max_events_shown: 200
+  max_alerts_shown: 100

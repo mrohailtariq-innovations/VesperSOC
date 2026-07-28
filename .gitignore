@@ -1,0 +1,7 @@
+venv/
+__pycache__/
+*.pyc
+data/*.db
+data/*.log
+data/fim_test_folder/
+.pytest_cache/

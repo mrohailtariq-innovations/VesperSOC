@@ -1,0 +1,24 @@
+# Windows-only (Event Log access, registry)
+pywin32>=306
+
+# Network capture - requires Npcap installed separately (npcap.com)
+scapy>=2.5.0
+
+# Process monitoring
+psutil>=5.9.0
+
+# File integrity monitoring (filesystem events)
+watchdog>=3.0.0
+
+# Rule definitions
+pyyaml>=6.0
+
+# Anomaly engine
+scikit-learn>=1.3.0
+numpy>=1.24.0
+
+# TUI dashboard
+textual>=0.47.0
+
+# Desktop notifications (optional - tool degrades gracefully if this fails)
+plyer>=2.1.0
