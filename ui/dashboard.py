@@ -64,10 +64,12 @@ class SocDashboard(App):
     ]
 
     def __init__(self, store: EventStore, threads: Optional[dict] = None, refresh_interval: float = 2.0,
-                 max_events: int = 200, max_alerts: int = 100):
+                 max_events: int = 200, max_alerts: int = 100, bus=None, health=None):
         super().__init__()
         self._store = store
         self._threads = threads or {}  # name -> threading.Thread, for live health reporting
+        self._bus = bus
+        self._health = health
         self._refresh_interval = refresh_interval
         self._max_events = max_events
         self._max_alerts = max_alerts
@@ -116,9 +118,12 @@ class SocDashboard(App):
             f"MITRE: {alert.get('mitre_technique') or '-'}   "
             f"Rule: {alert.get('rule_id', '-')}   "
             f"Group: {alert.get('group_key') or '-'}   "
+            f"Status: {alert.get('status', 'new')}   Confidence: {float(alert.get('confidence', 0.0)):.0%}   "
             f"Time: {alert.get('timestamp', '-')}",
             "",
             alert.get("description", ""),
+            "",
+            f"Recommendation: {alert.get('recommendation') or 'Review evidence and investigate related activity.'}",
         ]
         return "\n".join(lines)
 
@@ -151,16 +156,26 @@ class SocDashboard(App):
             self.notify("Export failed - check data/soc_tool.log", severity="error", title="Export error")
 
     def _render_health_line(self) -> str:
+        if self._health is not None:
+            statuses = self._health.snapshot()
+            unavailable = [item for item in statuses if item["state"] in {"unavailable", "failed"}]
+            degraded = [item for item in statuses if item["state"] == "degraded"]
+            if unavailable:
+                detail = "; ".join(f"{item['name']}: {item['message']}" for item in unavailable)
+                return f"[bold white on red] TELEMETRY UNAVAILABLE / FAILED: {detail} [/]"
+            if degraded:
+                detail = "; ".join(f"{item['name']}: {item['message']}" for item in degraded)
+                return f"[bold yellow] DEGRADED: {detail} [/]"
         if not self._threads:
             return "No thread health info available (dashboard started without it)"
         dead = [name for name, t in self._threads.items() if not t.is_alive()]
         alive = [name for name in self._threads if name not in dead]
         if dead:
             return (
-                f"[bold white on red] ⚠ DOWN: {', '.join(dead)} - check data/soc_tool.log for the exact error [/]  |  "
+                f"[bold white on red] DOWN: {', '.join(dead)} - check data/soc_tool.log for the exact error [/]  |  "
                 f"Still running: {', '.join(alive) if alive else 'none'}"
             )
-        return f"[bold green]✓ All {len(alive)} collector/detection threads running[/]  ({', '.join(alive)})"
+        return f"[bold green] All {len(alive)} collector/detection threads running [/]  ({', '.join(alive)})"
 
     def refresh_data(self) -> None:
         try:
@@ -197,13 +212,25 @@ class SocDashboard(App):
                 alerts_table.cursor_coordinate = (min(previously_selected, alerts_table.row_count - 1), 0)
 
             uptime_min = int((time.time() - self._start_time) / 60)
+            active_alerts = [alert for alert in alerts if alert.get("status") not in {"resolved", "false_positive"}]
+            risk_score = min(100, sum(int(alert.get("risk_contribution", 0)) for alert in active_alerts))
+            if risk_score >= 80:
+                risk_level = "CRITICAL"
+            elif risk_score >= 55:
+                risk_level = "HIGH"
+            elif risk_score >= 25:
+                risk_level = "MEDIUM"
+            elif risk_score > 0:
+                risk_level = "LOW"
+            else:
+                risk_level = "INFORMATIONAL"
+            dropped = self._bus.dropped_count if self._bus is not None else 0
             stats_line = (
-                f"Uptime: {uptime_min}m  |  Events captured: {total_events}  |  "
-                f"Alerts - critical:{severity_counts.get('critical', 0)} "
-                f"high:{severity_counts.get('high', 0)} "
-                f"medium:{severity_counts.get('medium', 0)} "
-                f"low:{severity_counts.get('low', 0)}  |  "
-                f"'e' export  |  'q' quit"
+                f"Uptime: {uptime_min}m | Events captured: {total_events} | "
+                f"Risk: {risk_level} ({risk_score}/100) | "
+                f"Alerts critical:{severity_counts.get('critical', 0)} high:{severity_counts.get('high', 0)} "
+                f"medium:{severity_counts.get('medium', 0)} low:{severity_counts.get('low', 0)} | "
+                f"Bus dropped:{dropped} | 'e' export | 'q' quit"
             )
             self.query_one("#stats_bar", Static).update(stats_line)
         except Exception:

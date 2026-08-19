@@ -164,11 +164,38 @@ class ThresholdTracker:
 
 
 class RuleEngine:
-    def __init__(self, rules_dir: str, thresholds_config: Optional[dict] = None):
+    def __init__(self, rules_dir: str, thresholds_config: Optional[dict] = None,
+                 alerting_config: Optional[dict] = None):
         self._rules = load_rules(rules_dir, thresholds_config)
         self._tracker = ThresholdTracker()
+        alerting_config = alerting_config or {}
+        self._suppressed_rule_ids = set(alerting_config.get("suppressed_rule_ids", []))
+        self._trusted_processes = {str(value).lower() for value in alerting_config.get("trusted_processes", [])}
+        self._trusted_ips = {str(value) for value in alerting_config.get("trusted_ips", [])}
+
+    def _is_suppressed(self, rule: dict, event: dict) -> bool:
+        if rule["id"] in self._suppressed_rule_ids:
+            return True
+        details = event.get("details", {})
+        process_values = (details.get("name"), details.get("exe"), details.get("process_name"))
+        if any(str(value).lower() in self._trusted_processes for value in process_values if value):
+            return True
+        ip_values = (details.get("src_ip"), details.get("dst_ip"), details.get("remote_ip"), details.get("local_ip"))
+        return any(str(value) in self._trusted_ips for value in ip_values if value)
 
     def _build_alert(self, rule: dict, event: dict, group_key: Optional[str] = None) -> dict:
+        details = event.get("details", {})
+        evidence = {
+            "event_id": event.get("id"),
+            "event_timestamp": event.get("timestamp"),
+            "source": event.get("source"),
+            "event_type": event.get("event_type"),
+            "details": details,
+        }
+        recommendation = rule.get(
+            "recommendation",
+            "Review the triggering evidence, verify whether the activity is authorized, and investigate related events before taking remediation.",
+        )
         return {
             "id": str(uuid.uuid4()),
             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -179,13 +206,22 @@ class RuleEngine:
             "severity": rule["severity"],
             "source_event_id": event.get("id"),
             "group_key": group_key,
+            "category": rule.get("category", "detection"),
+            "confidence": float(rule.get("confidence", 0.8)),
             "details": {"triggering_event_type": event.get("event_type"), "triggering_source": event.get("source")},
+            "evidence": evidence,
+            "recommendation": recommendation,
+            "affected_user": details.get("username") or details.get("user") or details.get("account"),
+            "affected_process": details.get("name") or details.get("exe") or details.get("process_name"),
+            "affected_ip": details.get("src_ip") or details.get("remote_ip") or details.get("dst_ip"),
         }
 
     def evaluate(self, event: dict) -> List[dict]:
         """Run one event through every loaded rule. Returns 0+ alerts."""
         alerts = []
         for rule in self._rules:
+            if rule["id"] in self._suppressed_rule_ids or self._is_suppressed(rule, event):
+                continue
             if not rule_matches_event(event, rule):
                 continue
 

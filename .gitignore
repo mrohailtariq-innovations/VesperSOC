@@ -1,7 +1,36 @@
-venv/
+# Python
 __pycache__/
-*.pyc
-data/*.db
-data/*.log
-data/fim_test_folder/
+*.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Local runtime data and logs
+data/*.db
+data/*.db-*
+data/*.log
+data/*.log.*
+data/alerts_export_*.csv
+data/whisperswap_report.*
+data/fim_test_folder/
+
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+
+# Build artifacts
+build/
+dist/
+*.spec
+*.exe
+*.msi
+
+# Editor/OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

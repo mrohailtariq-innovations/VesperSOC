@@ -1,196 +1,163 @@
-# SOC Tool - Personal Security Operations Center
+# Whisper Swap
 
-A real-time, single-host SOC pipeline for Windows: four collectors feed
-normalized events onto an event bus, a hybrid detection engine (YAML
-rules + a lightweight anomaly model) scores them, an alert manager
-dedupes/persists/notifies, and a Textual TUI shows it all live.
+<p align="center"><img src="docs/whisperswap-logo.png" alt="Whisper Swap shield logo" width="180"></p>
 
-No fake data anywhere - every event comes from something actually
-happening on your machine: real Windows Event Log entries, real packets,
-real process launches, real registry changes, real file edits.
+**Whisper Swap** is an open-source, single-host Windows security monitoring and auditing tool. It collects real local telemetry, normalizes it into a shared event pipeline, evaluates explainable detection rules, persists evidence locally, calculates a deterministic operational risk score, and presents the result through a command-line interface and live Textual dashboard.
 
-## 1. What was tested where (read this first)
+The repository is named **VesperSOC**. The product deliberately avoids fake dashboards and synthetic alerts: when a telemetry source cannot be accessed because the operating system, dependency, driver, or permission is unavailable, the tool reports that limitation instead of inventing a zero or a success state.
 
-This project was built and tested in two environments, because two of the
-four collectors use Windows-only APIs that don't exist off Windows:
+> **Authorized defensive use only.** Run Whisper Swap only on systems you own or are explicitly authorized to administer. It does not provide credential theft, unauthorized access, stealth persistence, evasion, covert surveillance, or destructive remediation.
 
-| Module | Tested how |
+## Current capabilities
+
+| Capability | Current implementation | Availability |
+|---|---|---|
+| Windows Event Log monitoring | Security, System, Application, and PowerShell channels with selected high-value event normalization | Windows; Security access may require elevation |
+| Process monitoring | Real `psutil` process snapshot diffing with name, executable, user, command line, and PID fields | Cross-platform; some fields require permission |
+| Network visibility | Real Scapy/Npcap TCP packet capture with source/destination addresses, ports, flags, and SYN telemetry | Windows with Npcap and capture permission |
+| Persistence monitoring | Real Run/RunOnce registry snapshot diffing | Windows |
+| File integrity | Real watchdog filesystem events with baseline hashing | Cross-platform; watch paths are configurable |
+| Detection | YAML rules with exact matching, substring matching, thresholds, unique thresholds, MITRE mappings, evidence, suppression, and guidance | Local and deterministic |
+| Anomaly analysis | Optional IsolationForest plus per-feature guardrail after a real baseline warm-up | Local; secondary signal only |
+| Alerting | Cooldown/deduplication, local SQLite persistence, lifecycle status, desktop notifications, risk contribution | Local |
+| Auditing | Read-only system, permission, resource, Event Log, and firewall checks with persisted findings | Best coverage on Windows |
+| Reporting | JSON, CSV, TXT, and HTML reports from the same EventStore used by the dashboard | Local |
+| AI assistant | Optional OpenRouter explanation/summarization with redaction and rate limits | Disabled by default; requires user configuration |
+
+## Architecture
+
+Whisper Swap retains the useful existing pipeline and adds explicit boundaries around configuration, health, persistence, and reporting.
+
+```text
+Windows APIs / psutil / Npcap / watchdog
+                  |
+              Collectors
+                  |
+          Normalized EventBus
+                  |
+        Local SQLite EventStore
+                  |
+       Rules + correlation + anomaly signal
+                  |
+        Alert Manager + Risk Engine
+                  |
+       CLI / Textual dashboard / Reports
+                  |
+       Optional, minimized AI explanation
+```
+
+The EventStore is authoritative. The CLI, dashboard, audit commands, and report generator read the same local database, so they cannot silently diverge into separate fake data pipelines. SQLite uses WAL mode and additive schema migration for existing databases. The bounded event bus applies backpressure by dropping the oldest event when full and surfaces the dropped count in the live dashboard.
+
+## Requirements and Windows compatibility
+
+Use Python 3.10 or newer. The core tests and file/process logic can run on Linux or macOS, but the following features require Windows-specific validation:
+
+| Feature | Windows dependency or condition |
 |---|---|
-| Event bus, SQLite store | Real concurrent multi-thread load test |
-| Rule engine (all 10 rules) | Real end-to-end: threshold logic, dedup, false-positive checks |
-| Anomaly engine | Real IsolationForest fit/predict, warm-up behavior, false-positive rate, genuine anomaly detection - **found and fixed two real bugs** during testing (see "Anomaly engine honesty notes" below) |
-| File Integrity collector | Real `watchdog` observer against real files: create/modify/delete |
-| Process collector (psutil half) | Real process spawn/detection |
-| Network packet parsing | Real synthetic packets via scapy (SYN, SYN-ACK, ARP, simulated port scan) |
-| Alert manager | Real cooldown/dedup, severity gating, notifier-failure resilience |
-| TUI dashboard | Real headless Textual run, real live data, real timer-driven refresh |
-| **Windows Event Log reads** (`win32evtlog`) | Parsing logic tested with mock records matching pywin32's real shape; the actual `OpenEventLog`/`ReadEventLog` calls only run on Windows - **verify on your host** |
-| **Registry reads** (`winreg`) | Diff algorithm tested with real dict scenarios; the actual `winreg.OpenKey`/`EnumValue` calls only run on Windows - **verify on your host** |
-| **Live packet capture** (Npcap) | Requires the actual Npcap driver + admin - **verify on your host** |
+| Security/System Event Log | `pywin32`, existing channels, and appropriate access; `SeSecurityPrivilege` may be required |
+| Run/RunOnce registry monitoring | Windows `winreg` and readable keys |
+| Live packet capture | Npcap, a valid interface, Scapy, and capture permission |
+| Full process metadata | `psutil` plus the permissions allowed by the host |
+| Firewall audit | Windows `netsh advfirewall` |
 
-That's an honest map of what's proven vs. what needs your machine's final
-confirmation - which is exactly what Day 2 testing below is for.
+The project does not claim that sandbox execution proves Windows-only integration. The repository README and `docs/ARCHITECTURE_ASSESSMENT.md` maintain an explicit distinction between cross-platform tests and final host validation.
 
-## 2. Setup
+## Installation
+
+On an authorized Windows host, create a virtual environment and install the declared dependencies:
 
 ```powershell
-# 1. From the project folder, create and activate a virtual environment
-python -m venv venv
-.\venv\Scripts\Activate.ps1
-
-# If PowerShell blocks the activation script:
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\venv\Scripts\Activate.ps1
-
-# 2. Install dependencies
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-**If `import win32evtlog` fails after installing:** run the pywin32
-post-install script once:
-```powershell
-python venv\Scripts\pywin32_postinstall.py -install
-```
+Install Npcap separately if live network monitoring is needed. If `win32evtlog` imports correctly but the post-install step is required in your environment, run the pywin32 post-install script from the active environment. Do not run the application as administrator by default; elevate only when the required telemetry source and the user's security policy justify it.
 
-**Npcap:** you've already installed it. If you ever reinstall, make sure
-"Install Npcap in WinPcap API-compatible Mode" is checked.
+On a non-Windows development machine, the cross-platform tests can be run after installing the requirements other than `pywin32`. Windows-only collectors must remain marked unavailable or degraded rather than being treated as empty data sources.
 
-**Administrator is required.** Close VS Code, right-click its icon ->
-"Run as administrator". Its integrated PowerShell terminal inherits
-elevation. Reading the Security event log and opening a packet capture
-device both fail silently (or with a clear permission error in the log)
-without it.
+## CLI usage
 
-## 3. Running it
+Running `python main.py` opens the live Textual dashboard. The installed executable name can be `whisperswap` when packaging the project for release.
 
-```powershell
-python main.py
-```
-
-Press `q` in the dashboard to quit (or Ctrl+C in the terminal). Shutdown
-signals every collector thread to stop and closes the database cleanly.
-
-The dashboard has two live tables (events, alerts) and a stats bar. Logs
-also go to `data/soc_tool.log` (rotating, capped at ~15MB total) - check
-that file if a collector isn't behaving as expected, it will say why.
-
-## 4. Testing guide - make it actually detect something
-
-Do these in order once the tool is running. Each one should produce a
-visible alert in the dashboard within a few seconds.
-
-**File Integrity (should work immediately):**
-Edit `data/fim_test_folder/sample_watched_file.txt`, save it. You should
-see a `file_hash_changed` alert. Delete the file - `file_deleted` alert.
-
-**Process / PowerShell obfuscation (should work immediately):**
-```powershell
-powershell.exe -enc VwByAGkAdABlAC0ASABvAHMAdAAgACIAdABlAHMAdAAiAA==
-```
-This just runs `Write-Host "test"` Base64-encoded - harmless, but the
-`-enc` flag itself is exactly what the rule watches for. You should see a
-`powershell_encoded_command` alert (high severity).
-
-**Registry persistence (should work immediately):**
-```powershell
-reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v SocToolTest /t REG_SZ /d "C:\test.exe"
-```
-You should see a `registry_autorun_added` alert. Clean up afterward:
-```powershell
-reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v SocToolTest /f
-```
-
-**Failed logon / brute force (needs 5 failed attempts within 60s):**
-Lock your screen (Win+L) and deliberately type the wrong password 5 times
-within a minute, then log back in correctly. Watch for `brute_force_logon`
-(this is also the first real confirmation that `win32evtlog` is reading
-your Security log correctly - check `data/soc_tool.log` if nothing
-appears, it'll tell you if the channel failed to open).
-
-**Port scan (the capstone test - ties back to your Kali VM):**
-From your Kali VM, find your Windows host's IP (`ipconfig` on Windows, or
-check your VirtualBox network settings), then:
-```bash
-nmap -sS <windows-host-ip>
-```
-Watch the dashboard for `port_scan_detected` while the scan runs. This is
-also your confirmation that Npcap + scapy live capture works end-to-end -
-if nothing appears, check `data/soc_tool.log` for a permission or
-interface error first.
-
-**Anomaly engine:** needs ~15 minutes of quiet baseline before it scores
-anything at all (by design - see below). Once warmed up, doing several of
-the tests above in quick succession is likely to also trigger a
-`statistical_anomaly` alert alongside the specific rule alerts, since it's
-a real burst of unusual activity relative to your idle baseline.
-
-## 5. Anomaly engine honesty notes
-
-This is the one component where "make it genuinely intelligent, not fake"
-took real iteration - worth understanding before you trust its output:
-
-- **It needs a warm-up period** (`min_baseline_windows`, default 30
-  windows x 30s = 15 minutes) before it scores anything. Before that, it's
-  silent by design - scoring against an unfit model would be worse than
-  saying nothing.
-- **During testing, two real bugs were caught and fixed:** first, a
-  train/test leakage bug where a freshly-fit model was scored against a
-  sample that had been included in its own training data. Second, and more
-  fundamentally: plain IsolationForest never learns to flag a spike in a
-  feature that was *constant* (always zero) during the baseline - e.g. a
-  sudden burst of network events on a machine that generated none during
-  warm-up. The fix pairs IsolationForest with a simple per-feature z-score
-  guardrail, so both "this combination of counts is unusual" and "this one
-  number is way outside anything ever seen" get caught.
-- **Expect the occasional borderline flag** near whatever count happened to
-  be the highest ever seen in your baseline - that's normal behavior for a
-  3-sigma threshold on discrete, low-count data, not a bug. If it's too
-  noisy for your taste, raise `PER_FEATURE_ZSCORE_THRESHOLD` in
-  `detection/anomaly_engine.py` or lengthen `window_seconds` in
-  `config.yaml`.
-
-## 6. Detection rules reference
-
-| Rule ID | MITRE | Severity | Fires on |
-|---|---|---|---|
-| brute_force_logon | T1110 | high | 5+ failed logons, same account, 60s |
-| audit_log_cleared | T1070.001 | critical | Security log cleared |
-| registry_autorun_added | T1547.001 | high | New Run/RunOnce entry |
-| registry_autorun_modified | T1547.001 | medium | Existing autorun entry changed |
-| new_service_installed | T1543.003 | medium | New Windows service (7045) |
-| user_added_to_admin_group | T1098 | high | Account added to local admins |
-| port_scan_detected | T1046 | high | 10+ unique dest ports, one source IP, 10s |
-| powershell_encoded_command | T1059.001 | high | PowerShell with `-enc`/`-EncodedCommand` |
-| watched_file_hash_changed | T1565 | high | SHA-256 mismatch on a watched file |
-| watched_file_deleted | T1070.004 | medium | Watched file deleted |
-
-Add more by dropping a new rule into any file in `detection/rules/` - no
-code changes needed. See the existing files for the schema (`match`,
-`match_contains`, `type: simple | threshold | threshold_unique`).
-
-## 7. Troubleshooting
-
-| Symptom | Fix |
+| Command | Purpose |
 |---|---|
-| `PermissionError` opening Event Log / network interface | Run VS Code / PowerShell as Administrator |
-| `import win32evtlog` fails | `python venv\Scripts\pywin32_postinstall.py -install` |
-| Network collector logs an OSError on startup | Confirm Npcap is installed with WinPcap-compatible mode |
-| No events at all in the dashboard | Check `data/soc_tool.log` - each collector logs clearly on failure |
-| Anomaly engine never fires | Expected for the first ~15 minutes - it's warming up |
-| PowerShell won't run `venv\Scripts\Activate.ps1` | `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` |
+| `python main.py start` | Start live monitoring and the dashboard |
+| `python main.py monitor` | Alias for `start` |
+| `python main.py audit` | Ask for confirmation and run a read-only local security audit |
+| `python main.py audit --yes` | Run the audit without the interactive confirmation prompt |
+| `python main.py status` | Show stored event/alert counts and derived risk |
+| `python main.py alerts` | List persisted alerts and lifecycle status |
+| `python main.py alerts --status investigating` | Filter alerts by lifecycle status |
+| `python main.py alerts --set-status ALERT_ID investigating` | Update an alert for investigation |
+| `python main.py events` | List recent normalized events |
+| `python main.py network` | List persisted network events |
+| `python main.py processes` | List persisted process events |
+| `python main.py report --output data/report.json --format json` | Generate a local report |
+| `python main.py doctor` | Check runtime, dependencies, storage, permissions, and AI readiness |
+| `python main.py config` | Show validated configuration without secrets |
+| `python main.py stop` | Explain foreground-monitor shutdown behavior |
 
-## 8. Known scope limitations (honest, on purpose)
+The live dashboard supports quitting with `q` and exporting visible alerts with `e`. Its health bar distinguishes a running collector from a failed or unavailable source. Its risk display is derived from active persisted alerts; it is not a hardcoded security grade.
 
-- Event ID 4688 (process creation via Windows auditing) is mapped but
-  requires "Audit Process Creation" to be enabled via Group Policy/`auditpol`
-  first - it's off by default on most Windows installs. The process
-  collector's own psutil-based monitoring doesn't need this and works
-  out of the box.
-- Registry monitoring covers Run/RunOnce only (the highest-value, most
-  common persistence locations) - not the full registry.
-- Port scan detection is TCP SYN-based only; doesn't cover UDP or slow/
-  low-and-slow scans spread beyond the configured window.
-- The anomaly engine's feature set is 6 simple counts - genuinely useful,
-  not a substitute for a production ML pipeline with much more data.
-#   V e s p e r S O C  
- 
+## Detection and risk model
+
+Detection rules live under `detection/rules/` and use a structured YAML schema. A rule can match exact fields, require substrings, count events in a sliding window, or count unique values in that window. Rules are loaded with `yaml.safe_load`; they are never executed as Python code. Each alert preserves the triggering event, evidence, source, rule, optional MITRE mapping, confidence, affected entity fields, and defensive recommendation.
+
+The risk engine is an operational prioritization score, not a claim that the host is compromised. Active alerts contribute according to their configured severity and confidence. Resolved and false-positive alerts do not contribute. The dashboard and reports show the score and a textual explanation of the findings that changed it.
+
+False-positive controls are visible in `config/config.yaml`. Operators can suppress rule IDs, trust specific process names or paths, and trust configured IP addresses. These settings are local and explicit; they are not silently applied by the application.
+
+## Configuration
+
+The default configuration is `config/config.yaml`. The loader validates the configuration, resolves relative paths against the repository directory, creates runtime directories as needed, and fails with a concise error for invalid YAML or unsupported values. The main sections are:
+
+| Section | Purpose |
+|---|---|
+| `collectors` | Enable/disable real telemetry sources and set polling or capture options |
+| `detection` | Rule directory, thresholds, and alert cooldown |
+| `alerting` | Notification threshold, suppression, and allowlists |
+| `storage` | Local retention policy |
+| `anomaly_engine` | Real baseline warm-up and retraining settings |
+| `ai` | Opt-in provider, model, privacy, token, and rate-limit settings |
+| `project` | Branding and optional verified profile URLs |
+
+## Optional OpenRouter analysis
+
+AI analysis is disabled by default and is never required for collection, detection, risk scoring, or reporting. If the user explicitly enables it, set `OPENROUTER_API_KEY` in the process environment; do not put the key in YAML or commit it to GitHub. `.env.example` documents the variable name without containing a secret.
+
+The client sends minimized structured metadata and redacts fields whose names indicate passwords, secrets, tokens, API keys, private keys, credentials, or authorization values. Raw event text is not sent by default. The local rate limiter enforces requests per minute, requests per hour, a daily request limit, a maximum token budget per request, and an optional cooldown. When a limit or API failure occurs, the local monitoring pipeline continues and the user receives a clear local error.
+
+## Permissions and privacy
+
+Whisper Swap follows least privilege. It does not silently elevate. On Windows, Security Event Log access and packet capture may require administrator rights or a configured privilege. The `doctor` command and dashboard health state expose this limitation. Local telemetry, SQLite records, reports, logs, and configuration remain on the machine by default. The only external communication in the current implementation is an explicitly enabled OpenRouter request, and that request is documented and minimized.
+
+## Testing and validation
+
+Run the test suite with:
+
+```powershell
+python -m pytest -q
+```
+
+The current cross-platform suite covers event bus and SQLite behavior, rule matching, thresholds, anomaly warm-up, file-integrity events, process diffs, packet parsing, alert cooldowns, resilience, configuration, risk scoring, reports, privacy redaction, and rate limiting. The latest sandbox run passes **44 tests** with one non-fatal Scapy deprecation warning.
+
+A Windows release candidate still needs final host validation for opening Security/Event Log channels, reading registry keys, capturing from the intended Npcap interface, and observing real events. Those checks cannot be honestly proven from a Linux sandbox. Use `doctor`, the configured logs, and the audit/monitor commands to record the result on the authorized Windows host.
+
+## Open-source files and release preparation
+
+The repository includes `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `.env.example`, and a hardened `.gitignore`. Before creating a GitHub release, run the full tests from a clean Windows environment, validate the Npcap and Event Log paths, review generated reports for secrets, build a tested portable package or installer, and attach checksums and documentation. Do not describe an installer as production-ready until it has been tested on the supported Windows versions.
+
+## Branding and developer credit
+
+The interface identifies the developer as **@developed by M.Rohail_Innovations**. LinkedIn and GitHub profile URLs are intentionally blank until verified URLs are supplied; the project does not invent profile links.
+
+## Known limitations and next improvements
+
+The current implementation remains intentionally single-host and local. Event Log ingestion uses polling and a selected high-value Event ID set rather than a full ETW or Windows Eventing subscription layer. Network monitoring is TCP packet based and does not yet provide a complete durable connection table with process association or full DNS telemetry. Registry monitoring focuses on Run/RunOnce keys. Process collection is polling-based and does not yet provide guaranteed kernel-level lifecycle telemetry, code-signature verification, or a complete parent/child graph.
+
+The next technically justified improvements are Windows-host integration tests, event-source status callbacks from each collector, deeper native event subscriptions where they improve reliability, a tested packaging workflow, Sigma rule import, optional Sysmon enrichment, and an authenticated loopback-only web dashboard that consumes the same EventStore. None of those items is represented as completed functionality in the current release.
+
+## License
+
+Whisper Swap is released under the MIT License. See [LICENSE](LICENSE), [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md).

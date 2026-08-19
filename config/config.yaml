@@ -1,25 +1,27 @@
-# SOC Tool configuration
-# Every collector can be independently switched off if you need to lower
-# resource usage on an 8GB host, or to isolate a module while testing it.
+# Whisper Swap configuration. Local telemetry remains local by default.
+project:
+  name: "Whisper Swap"
+  developer_credit: "@developed by M.Rohail_Innovations"
+  # Supply verified profile URLs if desired; blank values are intentionally not invented.
+  linkedin_url: ""
+  github_url: ""
 
 general:
   db_path: "data/soc.db"
   log_file: "data/soc_tool.log"
-  log_level: "INFO"          # DEBUG, INFO, WARNING, ERROR
-  event_bus_max_size: 5000   # bounded queue: oldest events are dropped if this fills up
+  log_level: "INFO"
+  event_bus_max_size: 5000
 
 collectors:
   event_log:
     enabled: true
-    logs: ["Security", "System"]   # Windows Event Log channels to read
+    logs: ["Security", "System", "Application", "Windows PowerShell"]
     poll_interval_seconds: 5
-
   network:
     enabled: true
-    interface: null            # null = scapy auto-selects default interface
-    bpf_filter: "tcp"          # Berkeley Packet Filter; "tcp" keeps volume manageable
-    # advanced: set to "tcp[13] & 2 != 0" to capture ONLY SYN packets (connection attempts)
-
+    interface: null
+    # Packet capture requires Npcap and appropriate permission on Windows.
+    bpf_filter: "tcp"
   process_registry:
     enabled: true
     poll_interval_seconds: 8
@@ -30,33 +32,53 @@ collectors:
         path: "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
       - hive: "HKLM"
         path: "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"
-
   file_integrity:
     enabled: true
     poll_interval_seconds: 3
     watched_paths:
-      - "data/fim_test_folder"   # point this at real folders once you've validated it works
+      - "data/fim_test_folder"
     hash_algorithm: "sha256"
 
 detection:
   rules_dir: "detection/rules"
   thresholds:
-    failed_logon_count: 5        # N failed logons...
-    failed_logon_window_seconds: 60   # ...within this many seconds -> brute force alert
-    port_scan_unique_ports: 10   # N unique destination ports...
-    port_scan_window_seconds: 10 # ...within this many seconds from one source IP -> scan alert
-  alert_cooldown_seconds: 120    # suppress duplicate alerts (same rule+group_key) within this window
+    failed_logon_count: 5
+    failed_logon_window_seconds: 60
+    port_scan_unique_ports: 10
+    port_scan_window_seconds: 10
+  alert_cooldown_seconds: 120
+  severity_threshold: "medium"
 
 anomaly_engine:
   enabled: true
-  window_seconds: 30             # size of each feature-vector time bucket
-  min_baseline_windows: 30       # ~15 minutes of data before scoring starts (avoids false positives on cold start)
-  retrain_every_windows: 20      # periodically refit as more real baseline data accumulates
-  contamination: 0.05            # expected proportion of anomalous windows (IsolationForest parameter)
+  window_seconds: 30
+  min_baseline_windows: 30
+  retrain_every_windows: 20
+  contamination: 0.05
 
 alerting:
   desktop_notifications: true
-  notify_min_severity: "high"    # only pop a toast for high/critical, avoid alert fatigue
+  notify_min_severity: "high"
+  # These controls are visible and local; they are never silently applied.
+  suppressed_rule_ids: []
+  trusted_processes: []
+  trusted_ips: []
+
+storage:
+  retention_days: 30
+  vacuum_on_retention: true
+
+ai:
+  # Disabled by default. Set OPENROUTER_API_KEY in the environment to enable.
+  enabled: false
+  provider: "openrouter"
+  model: ""
+  requests_per_minute: 5
+  requests_per_hour: 60
+  daily_limit: 100
+  max_tokens_per_request: 1000
+  cooldown_seconds: 0
+  send_raw_event_text: false
 
 ui:
   refresh_interval_seconds: 2
